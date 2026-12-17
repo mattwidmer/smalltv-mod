@@ -13,11 +13,11 @@
 // Firmware identity
 // ---------------------------------------------------------------------------
 #define FW_NAME     "smalltv-mod"
-#define FW_VERSION  "3.18.0"
+#define FW_VERSION  "3.19.1"
 
 // Project / update references (shown in the web UI; used by the GitHub self-update)
 #define REPO_URL      "https://github.com/giovi321/smalltv-mod"
-#define REPO_OWNER    "giovi321"
+#define REPO_OWNER    "mattwidmer"
 #define REPO_NAME     "smalltv-mod"
 // Release asset the GitHub self-updater pulls, and the short variant name shown
 // in the web UI. One app image per target, plus a second one for the two boards
@@ -149,7 +149,12 @@
 #define MODE_THEME     6             // declarative installed clock faces
 #define MODE_HA        5             // Home Assistant screens pushed over MQTT
 #define MODE_RAIN      7             // live rain radar (RainViewer)
-#define DEFAULT_MODE MODE_STOCKS
+#define MODE_AGENT     8             // pi agent state (clock-state-bridge)
+#define DEFAULT_MODE MODE_AGENT
+
+#ifndef WITH_AGENT
+#define WITH_AGENT 1
+#endif
 #define DEFAULT_CAROUSEL_SEC 30      // per-mode dwell in carousel
 
 // ---------------------------------------------------------------------------

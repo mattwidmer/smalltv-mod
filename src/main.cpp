@@ -53,6 +53,7 @@
 // ---- mode registry --------------------------------------------------------
 // The compiled-in features, in display order. main.cpp holds no per-feature
 // state of its own — each mode owns its fetch/render/dirty tracking.
+#include "AgentMode.h"
 static DisplayMode* kModes[] = {
 #if WITH_TICKER
   &g_tickerMode,
@@ -71,6 +72,9 @@ static DisplayMode* kModes[] = {
 #endif
 #if WITH_THEME
   &g_themeMode,
+#endif
+#if WITH_AGENT
+  &g_agentMode,
 #endif
 };
 static const size_t kModeCount = sizeof(kModes) / sizeof(kModes[0]);

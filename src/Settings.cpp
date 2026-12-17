@@ -689,7 +689,8 @@ void settingsToJson(const Settings& s, JsonObject root, bool includeSecrets) {
                             : (s.mode == MODE_RADAR)    ? "radar"
                             : (s.mode == MODE_USAGE)    ? "usage"
                             : (s.mode == MODE_HA)       ? "ha"
-                            : (s.mode == MODE_CAROUSEL) ? "carousel" : "stocks";
+                            : (s.mode == MODE_CAROUSEL) ? "carousel"
+                            : (s.mode == MODE_AGENT)    ? "agent" : "stocks";
   root["carouselSec"]       = s.carouselSec;
   root["carouselTicker"]    = s.carouselTicker;
   root["carouselUsage"]     = s.carouselUsage;
@@ -769,6 +770,7 @@ void settingsApplyJson(Settings& s, JsonObjectConst root) {
            : m.equalsIgnoreCase("ha")       ? MODE_HA
            : m.equalsIgnoreCase("carousel") ? MODE_CAROUSEL
            : m.equalsIgnoreCase("stocks")   ? MODE_STOCKS
+             : m.equalsIgnoreCase("agent")    ? MODE_AGENT
            : s.mode;   // empty or unknown: a save that names no mode keeps the stored one
   }
   if (root["themeId"].is<const char*>()) {
