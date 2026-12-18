@@ -4,6 +4,12 @@
 // cell stretches over its rounded share of the 240x240 panel, ~8.3px). Rows
 // are streamed through the gfxBlit* fast path.
 //
+// While the face is green (working / answer-ready), a glowing spark pixel
+// bounces back and forth along the forehead: it glides smoothly between the
+// two top corners and pauses at each for AGENT_SPARK_PAUSE_MS, its
+// neighbouring ring cells brightening as it passes. Only ring cells ever
+// change (kRingMask); black pixels and interior features stay as drawn.
+//
 // Each bridge state maps to a weighted set of animation sequences
 // (AgentFaces.h, generated from agent-face/Faces): a sequence is a list of
 // clips (each a list of 17x17 frames with per-frame durations) plus a pause
@@ -33,18 +39,19 @@
 #endif
 
 // Agent-face palette. The working green is toned down from C_GREEN so the
-// orbiting spark and its halo can glow brighter than the rest of the face.
+// bouncing spark and its halo can glow brighter than the rest of the face.
 // All go through gfxTint() like the shared colours, for panel matching.
 #define C_AGENT_GREEN gfxTint(0x0600) // dimmed base green (ring + face)
 #define C_AGENT_HALO  gfxTint(0x06C0) // soft glow on the spark's neighbours
-#define C_AGENT_SPARK gfxTint(0x07E0) // the spark itself, brightest
-#define C_AGENT_EYE   gfxTint(0x0700) // eye flash on a bound hit (dimmer than spark)
-#define AGENT_BOUNCE_PERIOD_MS 1400   // full top-left->top-right->top-left cycle
-#define AGENT_EYE_FLASH_MS 180        // eye glow when the spark hits a bound
+#define C_AGENT_SPARK gfxTint(0x07E0) // the spark itself, brightest green
+#define AGENT_SPARK_TRAVEL_MS 700     // top-left -> top-right glide time
+#define AGENT_SPARK_PAUSE_MS  500     // hold at either bound
 #define AGENT_ARC_START 56            // kRingPath index of the top-left bound (2,2)
 
-// Clockwise order of the 64 cells of the shared face ring (the spark's path),
-// computed once from the outline bitmap; consecutive entries are 8-adjacent.
+// Clockwise order of the 64 cells of the shared face ring (the spark's
+// track), computed once from the outline bitmap; consecutive entries are
+// 8-adjacent. The spark only travels the forehead sub-arc, indices
+// AGENT_ARC_START .. 8 (see kForeheadArc).
 static const uint8_t kRingPath[][2] = {
     { 8,0 }, { 9,0 }, { 10,0 }, { 10,1 }, { 11,1 }, { 12,1 }, { 12,2 }, { 13,2 },
     { 14,2 }, { 14,3 }, { 14,4 }, { 15,4 }, { 15,5 }, { 15,6 }, { 16,6 }, { 16,7 },
@@ -79,7 +86,87 @@ static const char kRingMask[AGENT_GRID][AGENT_GRID + 1] = {
     "......#####......",
 };
 
+// --- the working-state spark ----------------------------------------------
+// While the face is green, one ring cell carries a glowing dot that bounces
+// back and forth along the forehead (kForeheadArc: top-left -> top-right and
+// back), easing between the two bounds and pausing at each for
+// AGENT_SPARK_PAUSE_MS. The ring cells next to it brighten as it passes (a
+// distance falloff toward C_AGENT_HALO). The glow only ever lights ring
+// cells, and only the dot is drawn even on frames whose mouth or eyes break
+// the ring; black pixels and interior features are never touched.
+
+// The forehead sub-arc: kRingPath indices AGENT_ARC_START (top-left, 2,2)
+// through 8 (top-right, 14,2), passing over the top (8,0) — the cells
+// between the two bounds.
+static const uint8_t kForeheadArc[] = {
+    56, 57, 58, 59, 60, 61, 62, 63, 0, 1, 2, 3, 4, 5, 6, 7, 8,
+};
+#define AGENT_ARC_LEN ((int)(sizeof(kForeheadArc) / sizeof(kForeheadArc[0])) - 1)
+
+// Ease one RGB565 colour toward another: num/den of the way from a to b.
+static inline uint16_t sparkMix(uint16_t a, uint16_t b, int num, int den) {
+  int ar = (a >> 11) & 0x1F, ag = (a >> 5) & 0x3F, ab = a & 0x1F;
+  int br = (b >> 11) & 0x1F, bg = (b >> 5) & 0x3F, bb = b & 0x1F;
+  int rr = (ar * (den - num) + br * num) / den;
+  int rg = (ag * (den - num) + bg * num) / den;
+  int rb = (ab * (den - num) + bb * num) / den;
+  return (uint16_t)((rr << 11) | (rg << 5) | rb);
+}
+
+// Fractional position (0.0 .. 1.0) of the spark along the forehead arc at
+// time `nowMs`, smoothstep-eased between the AGENT_SPARK_PAUSE_MS holds at
+// either bound. Returns -1 when the face is not green (no spark).
+static float sparkPos(uint32_t nowMs, bool good) {
+  if (!good) return -1.0f;
+  const uint32_t legMs = AGENT_SPARK_PAUSE_MS + AGENT_SPARK_TRAVEL_MS;
+  const uint32_t t = nowMs % (2 * legMs); // hold-L, ->R, hold-R, <-L
+  if (t < AGENT_SPARK_PAUSE_MS) return 0.0f;
+  if (t < legMs) {
+    float u = (float)(t - AGENT_SPARK_PAUSE_MS) / (float)AGENT_SPARK_TRAVEL_MS;
+    return u * u * (3.0f - 2.0f * u); // smoothstep: ease in and out
+  }
+  if (t < legMs + AGENT_SPARK_PAUSE_MS) return 1.0f;
+  float u = (float)(t - legMs - AGENT_SPARK_PAUSE_MS) / (float)AGENT_SPARK_TRAVEL_MS;
+  return 1.0f - u * u * (3.0f - 2.0f * u);
+}
+
+// The dot's own cell (so it can be forced even where a frame breaks the
+// ring), or {-1,-1} when there is no spark.
+static void sparkDot(float pos, int* x, int* y) {
+  if (pos < 0.0f) { *x = *y = -1; return; }
+  const int i = kForeheadArc[(int)(pos * AGENT_ARC_LEN + 0.5f)];
+  *x = kRingPath[i][0];
+  *y = kRingPath[i][1];
+}
+
+// Spark overlay for one design-grid cell (i = column, j = row). Returns the
+// colour to paint: C_AGENT_SPARK for the dot itself, a mix of the base green
+// and C_AGENT_HALO for the neighbours it glows past, or `base` untouched.
+// The halo only tints cells the frame paints green (faceGreen), so black
+// pixels stay black; the dot itself is handled by the caller (sparkDot),
+// which forces it even where a frame's mouth breaks the ring.
+static uint16_t sparkCell(int i, int j, uint16_t base, float pos, bool faceGreen) {
+  if (pos < 0.0f || !faceGreen) return base;
+  const float sp = pos * AGENT_ARC_LEN; // spark's fractional cell position
+  for (int k = 0; k <= AGENT_ARC_LEN; k++) {
+    const float d = fabsf(sp - (float)k); // distance in cells
+    if (d >= 1.5f) continue;              // beyond the glow's reach
+    const int cx = kRingPath[kForeheadArc[k]][0];
+    const int cy = kRingPath[kForeheadArc[k]][1];
+    if (cx != i || cy != j) continue;
+    // 0.5 -> 2/3 toward the halo, 1.5 -> nothing: brighter when nearer.
+    return sparkMix(C_AGENT_GREEN, C_AGENT_HALO, (int)((1.5f - d) * 2.0f), 3);
+  }
+  return base;
+}
+
 AgentMode g_agentMode;
+
+// The frame last drawn + the spark position it was drawn at, so service()
+// can keep the spark bouncing between clip-frame changes. -2 = no spark.
+static const char* const* s_shown = nullptr;
+static bool s_shownGood = false, s_shownBad = false;
+static int  s_sparkSig = -2;
 
 static String jsonStr(const String& body, const char* key); // defined below
 
@@ -154,11 +241,17 @@ static const AgentSeq* pickSequence(const char* state, uint32_t* rnd) {
 
 // Render one frame: '#' = state colour (green when good, red when bad,
 // gray otherwise), '.' = background. Same cell tiling as the old renderer.
+// nowMs places the working-state spark (see sparkCell); 0 = no spark.
 static void renderFrame(Arduino_GFX* g, const char* const* bmp,
-                        bool good, bool bad) {
+                        bool good, bool bad, uint32_t nowMs = 0) {
   if (!g) return;
   const uint16_t bg   = C_BLACK;
   const uint16_t face = good ? C_AGENT_GREEN : (bad ? C_RED : C_GRAY);
+  const float pos = (nowMs && good) ? sparkPos(nowMs, true) : -1.0f;
+  s_shown = bmp; s_shownGood = good; s_shownBad = bad;
+  s_sparkSig = pos < 0.0f ? -1 : (int)(pos * AGENT_ARC_LEN * 8.0f);
+  int dotX = -1, dotY = -1;
+  sparkDot(pos, &dotX, &dotY);
   const int W = g->width(), H = g->height();
   int bx[AGENT_GRID + 1], by[AGENT_GRID + 1];
   for (int k = 0; k <= AGENT_GRID; k++) {
@@ -169,7 +262,14 @@ static void renderFrame(Arduino_GFX* g, const char* const* bmp,
   gfxBlitBegin();
   for (int j = 0; j < AGENT_GRID; j++) {
     for (int i = 0; i < AGENT_GRID; i++) {
-      const uint16_t c = (bmp[j][i] == '#') ? face : bg;
+      uint16_t c = (bmp[j][i] == '#') ? face : bg;
+      if (pos >= 0.0f) {
+        // The dot itself always shows on its ring cell; the halo only
+        // tints cells this frame paints green. Black stays black.
+        c = (i == dotX && j == dotY)
+                ? C_AGENT_SPARK
+                : sparkCell(i, j, c, pos, bmp[j][i] == '#');
+      }
       for (int x = bx[i]; x < bx[i + 1] && x < W; x++) rowBuf[x] = c;
     }
     for (int y = by[j]; y < by[j + 1] && y < H; y++) gfxBlitRow(rowBuf, (uint32_t)W);
@@ -293,17 +393,25 @@ void AgentMode::service(const Settings&) {
   const bool good = (st == "working" || st == "answer-ready");
   const bool bad  = (st == "disconnected");
 
+  // Spark tick: while the face is green the dot keeps bouncing between
+  // clip frames too. Redraw only when its eased position actually moved
+  // (quantised to 1/8 cell) — the bounds pauses then cost nothing.
+  if (good && s_shown) {
+    const int sig = (int)(sparkPos(now, true) * AGENT_ARC_LEN * 8.0f);
+    if (sig != s_sparkSig) renderFrame(gfxDev(), s_shown, s_shownGood, s_shownBad, now);
+  }
+
   // State changed (or first paint): (re)arm the player for the new state.
   if (dirty || st != m_lastState) {
     m_lastState = st;
     if (bad || st == "boot") {           // no sequence for these: static face
-      renderFrame(gfxDev(), kFaceOfflineStatic, good, bad);
+      renderFrame(gfxDev(), kFaceOfflineStatic, good, bad, now);
       m_seq = nullptr; m_waitUntilMs = 0;
       return;
     }
     m_seq = pickSequence(st.c_str(), &m_rand);
     m_step = 0; m_frame = 1; m_stepStartMs = now;
-    if (m_seq) renderFrame(gfxDev(), kClipTables[m_seq->clip[0]][0], good, bad);
+    if (m_seq) renderFrame(gfxDev(), kClipTables[m_seq->clip[0]][0], good, bad, now);
     return;
   }
   if (!m_seq) {
@@ -312,7 +420,7 @@ void AgentMode::service(const Settings&) {
       m_waitUntilMs = 0;
       m_seq = pickSequence(m_lastState.c_str(), &m_rand);
       m_step = 0; m_frame = 1; m_stepStartMs = now;
-      if (m_seq) renderFrame(gfxDev(), kClipTables[m_seq->clip[0]][0], good, bad);
+      if (m_seq) renderFrame(gfxDev(), kClipTables[m_seq->clip[0]][0], good, bad, now);
     }
     return;
   }
@@ -325,7 +433,7 @@ void AgentMode::service(const Settings&) {
   for (int k = 0; k < m_frame && k < nframes; k++) acc += kClipMs[clip][k];
   if (m_frame < nframes) {
     if (el >= acc) {
-      renderFrame(gfxDev(), kClipTables[clip][m_frame], good, bad);
+      renderFrame(gfxDev(), kClipTables[clip][m_frame], good, bad, now);
       m_frame++;
     }
   } else if (el >= acc + m_seq->pause[m_step]) {
@@ -336,7 +444,7 @@ void AgentMode::service(const Settings&) {
       m_seq = nullptr;
     } else {
       m_stepStartMs = now; m_frame = 1;
-      renderFrame(gfxDev(), kClipTables[m_seq->clip[m_step]][0], good, bad);
+      renderFrame(gfxDev(), kClipTables[m_seq->clip[m_step]][0], good, bad, now);
     }
   }
 }
