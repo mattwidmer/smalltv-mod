@@ -91,8 +91,9 @@ static const char kRingMask[AGENT_GRID][AGENT_GRID + 1] = {
 // back and forth along the forehead (kForeheadArc: top-left -> top-right and
 // back), easing between the two bounds and pausing at each for
 // AGENT_SPARK_PAUSE_MS. The ring cells around it brighten as it passes: a
-// full halo within ~2.5 cells of the dot, fading out one cell further. The
-// glow only ever lights ring
+// full halo within ~2.5 cells of the dot along the ring, fading out one
+// cell further — the glow wraps past the corners, never cutting off at the
+// ends of the forehead arc. The glow only ever lights ring
 // cells, and only the dot is drawn even on frames whose mouth or eyes break
 // the ring; black pixels and interior features are never touched.
 
@@ -148,15 +149,18 @@ static void sparkDot(float pos, int* x, int* y) {
 // which forces it even where a frame's mouth breaks the ring.
 static uint16_t sparkCell(int i, int j, uint16_t base, float pos, bool faceGreen) {
   if (pos < 0.0f || !faceGreen) return base;
-  const float sp = pos * AGENT_ARC_LEN; // spark's fractional cell position
-  for (int k = 0; k <= AGENT_ARC_LEN; k++) {
-    const float d = fabsf(sp - (float)k); // distance in cells
+  // Distance is measured ALONG THE RING from the dot, not just along the
+  // forehead arc: the glow wraps past the two corners and stays visible
+  // down the sides of the circle instead of cutting off at the arc ends.
+  float dotRing = (float)AGENT_ARC_START + pos * AGENT_ARC_LEN;
+  if (dotRing >= 64.0f) dotRing -= 64.0f; // arc indices wrap past 63
+  for (int m = 0; m < kRingPathLen; m++) {
+    if (kRingPath[m][0] != i || kRingPath[m][1] != j) continue;
+    float d = fabsf(dotRing - (float)m);
+    if (d > 32.0f) d = 64.0f - d;         // shortest way around the ring
     if (d >= 3.5f) continue;              // beyond the glow's reach
-    const int cx = kRingPath[kForeheadArc[k]][0];
-    const int cy = kRingPath[kForeheadArc[k]][1];
-    if (cx != i || cy != j) continue;
     // Full halo out to 2.5 cells from the dot, fading to the base green at
-    // 3.5: the glow reaches one cell further out on each side.
+    // 3.5 cells along the ring.
     float w = 3.5f - d; // 1 at d <= 2.5, 0 at d = 3.5
     if (w > 1.0f) w = 1.0f;
     return sparkMix(C_AGENT_GREEN, C_AGENT_HALO, (int)(w * 3.0f + 0.5f), 3);
