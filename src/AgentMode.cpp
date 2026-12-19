@@ -91,7 +91,7 @@ static const char kRingMask[AGENT_GRID][AGENT_GRID + 1] = {
 // back and forth along the forehead (kForeheadArc: top-left -> top-right and
 // back), easing between the two bounds and pausing at each for
 // AGENT_SPARK_PAUSE_MS. The ring cells around it brighten as it passes: a
-// full halo within ~1.5 cells of the dot, fading out two cells away. The
+// full halo within ~2.5 cells of the dot, fading out one cell further. The
 // glow only ever lights ring
 // cells, and only the dot is drawn even on frames whose mouth or eyes break
 // the ring; black pixels and interior features are never touched.
@@ -151,13 +151,13 @@ static uint16_t sparkCell(int i, int j, uint16_t base, float pos, bool faceGreen
   const float sp = pos * AGENT_ARC_LEN; // spark's fractional cell position
   for (int k = 0; k <= AGENT_ARC_LEN; k++) {
     const float d = fabsf(sp - (float)k); // distance in cells
-    if (d >= 2.5f) continue;              // beyond the glow's reach
+    if (d >= 3.5f) continue;              // beyond the glow's reach
     const int cx = kRingPath[kForeheadArc[k]][0];
     const int cy = kRingPath[kForeheadArc[k]][1];
     if (cx != i || cy != j) continue;
-    // Full halo out to 1.5 cells from the dot, fading to the base green at
-    // 2.5: the glow reaches one cell further out on each side.
-    float w = 2.5f - d; // 1 at d <= 1.5, 0 at d = 2.5
+    // Full halo out to 2.5 cells from the dot, fading to the base green at
+    // 3.5: the glow reaches one cell further out on each side.
+    float w = 3.5f - d; // 1 at d <= 2.5, 0 at d = 3.5
     if (w > 1.0f) w = 1.0f;
     return sparkMix(C_AGENT_GREEN, C_AGENT_HALO, (int)(w * 3.0f + 0.5f), 3);
   }
