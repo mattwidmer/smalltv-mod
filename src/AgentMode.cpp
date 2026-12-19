@@ -42,7 +42,7 @@
 // bouncing spark and its halo can glow brighter than the rest of the face.
 // All go through gfxTint() like the shared colours, for panel matching.
 #define C_AGENT_GREEN gfxTint(0x0600) // dimmed base green (ring + face)
-#define C_AGENT_HALO  gfxTint(0x06C0) // soft glow on the spark's neighbours
+#define C_AGENT_HALO  gfxTint(0x07A0) // bright glow on the spark's neighbours
 #define C_AGENT_SPARK gfxTint(0x07E0) // the spark itself, brightest green
 #define AGENT_SPARK_TRAVEL_MS 700     // top-left -> top-right glide time
 #define AGENT_SPARK_PAUSE_MS  500     // hold at either bound
@@ -154,8 +154,11 @@ static uint16_t sparkCell(int i, int j, uint16_t base, float pos, bool faceGreen
     const int cx = kRingPath[kForeheadArc[k]][0];
     const int cy = kRingPath[kForeheadArc[k]][1];
     if (cx != i || cy != j) continue;
-    // 0.5 -> 2/3 toward the halo, 1.5 -> nothing: brighter when nearer.
-    return sparkMix(C_AGENT_GREEN, C_AGENT_HALO, (int)((1.5f - d) * 2.0f), 3);
+    // Full halo within one cell of the dot, fading to the base green at
+    // 1.5 cells: the neighbours beside the dot glow almost as bright.
+    float w = (1.5f - d) * 2.0f; // 1 at d <= 1, 0 at d = 1.5
+    if (w > 1.0f) w = 1.0f;
+    return sparkMix(C_AGENT_GREEN, C_AGENT_HALO, (int)(w * 3.0f + 0.5f), 3);
   }
   return base;
 }
